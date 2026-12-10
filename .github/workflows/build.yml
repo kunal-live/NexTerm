@@ -107,9 +107,9 @@ jobs:
             Copy-Item "build/bin/nexterm.exe" -Destination "build/bin/NexTerm-Setup.exe" -Force
             Copy-Item "build/bin/nexterm.exe" -Destination "build/bin/NexTerm-Setup-${ver}.exe" -Force
           }
-          # Portable zip is the alternate Windows download.
+          # Portable zip is the alternate Windows download (copied once built so checksums stay identical).
           Compress-Archive -Path "build/bin/nexterm.exe" -DestinationPath "build/bin/Nexterm-windows-x64-portable.zip" -Force
-          Compress-Archive -Path "build/bin/nexterm.exe" -DestinationPath "build/bin/Nexterm-${ver}-windows-amd64-portable.zip" -Force
+          Copy-Item "build/bin/Nexterm-windows-x64-portable.zip" -Destination "build/bin/Nexterm-${ver}-windows-amd64-portable.zip" -Force
 
       - name: Upload Windows Artifacts
         uses: actions/upload-artifact@v4
@@ -141,10 +141,12 @@ jobs:
 
       - name: Ad-Hoc Code Sign (Bypass Gatekeeper)
         run: |
+          APP_BUNDLE=$(find build/bin -maxdepth 1 -iname "nexterm.app" | head -n 1)
+          test -n "$APP_BUNDLE"
           # Remove quarantine attribute so macOS doesn't block the app on first launch
-          xattr -cr build/bin/nexterm.app
+          xattr -cr "$APP_BUNDLE"
           # Ad-hoc sign the app bundle — satisfies Gatekeeper on macOS 10.15+
-          codesign --force --deep --sign - build/bin/nexterm.app
+          codesign --force --deep --sign - "$APP_BUNDLE"
 
       - name: Package macOS App as Zip
         run: |
@@ -152,11 +154,12 @@ jobs:
           if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
             VER="${GITHUB_REF_NAME}"
           else
-            PROD_VER=$(python3 -c "import os, json; print(json.load(open(os.path.join(os.environ.get('GITHUB_WORKSPACE', '.'), 'wails.json')))['info']['productVersion'])" 2>/dev/null || echo "1.4.3")
+            PROD_VER=$(python3 -c "import os, json; print(json.load(open(os.path.join(os.environ.get('GITHUB_WORKSPACE', '.'), 'wails.json')))['info']['productVersion'])" 2>/dev/null || echo "1.4.4")
             VER="v${PROD_VER}"
           fi
-          ditto -c -k --sequesterRsrc --keepParent nexterm.app "Nexterm-macos-arm64.zip"
-          ditto -c -k --sequesterRsrc --keepParent nexterm.app "Nexterm-${VER}-macos-arm64.zip"
+          APP_NAME=$(find . -maxdepth 1 -iname "nexterm.app" -exec basename {} \; | head -n 1)
+          ditto -c -k --sequesterRsrc --keepParent "$APP_NAME" "Nexterm-macos-arm64.zip"
+          cp "Nexterm-macos-arm64.zip" "Nexterm-${VER}-macos-arm64.zip"
           cd ../..
 
       - name: Upload macOS Artifact
@@ -186,10 +189,12 @@ jobs:
 
       - name: Ad-Hoc Code Sign (Bypass Gatekeeper)
         run: |
+          APP_BUNDLE=$(find build/bin -maxdepth 1 -iname "nexterm.app" | head -n 1)
+          test -n "$APP_BUNDLE"
           # Remove quarantine attribute so macOS doesn't block the app on first launch
-          xattr -cr build/bin/nexterm.app
+          xattr -cr "$APP_BUNDLE"
           # Ad-hoc sign the app bundle — satisfies Gatekeeper on macOS 10.15+
-          codesign --force --deep --sign - build/bin/nexterm.app
+          codesign --force --deep --sign - "$APP_BUNDLE"
 
       - name: Package macOS App as Zip
         run: |
@@ -197,11 +202,12 @@ jobs:
           if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
             VER="${GITHUB_REF_NAME}"
           else
-            PROD_VER=$(python3 -c "import os, json; print(json.load(open(os.path.join(os.environ.get('GITHUB_WORKSPACE', '.'), 'wails.json')))['info']['productVersion'])" 2>/dev/null || echo "1.4.3")
+            PROD_VER=$(python3 -c "import os, json; print(json.load(open(os.path.join(os.environ.get('GITHUB_WORKSPACE', '.'), 'wails.json')))['info']['productVersion'])" 2>/dev/null || echo "1.4.4")
             VER="v${PROD_VER}"
           fi
-          ditto -c -k --sequesterRsrc --keepParent nexterm.app "Nexterm-macos-amd64.zip"
-          ditto -c -k --sequesterRsrc --keepParent nexterm.app "Nexterm-${VER}-macos-amd64.zip"
+          APP_NAME=$(find . -maxdepth 1 -iname "nexterm.app" -exec basename {} \; | head -n 1)
+          ditto -c -k --sequesterRsrc --keepParent "$APP_NAME" "Nexterm-macos-amd64.zip"
+          cp "Nexterm-macos-amd64.zip" "Nexterm-${VER}-macos-amd64.zip"
           cd ../..
 
       - name: Upload macOS Artifact
@@ -239,11 +245,11 @@ jobs:
           if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
             VER="${GITHUB_REF_NAME}"
           else
-            PROD_VER=$(python3 -c "import os, json; print(json.load(open(os.path.join(os.environ.get('GITHUB_WORKSPACE', '.'), 'wails.json')))['info']['productVersion'])" 2>/dev/null || echo "1.4.3")
+            PROD_VER=$(python3 -c "import os, json; print(json.load(open(os.path.join(os.environ.get('GITHUB_WORKSPACE', '.'), 'wails.json')))['info']['productVersion'])" 2>/dev/null || echo "1.4.4")
             VER="v${PROD_VER}"
           fi
           tar -czvf "build/bin/Nexterm-linux-x64.tar.gz" -C build/bin nexterm
-          tar -czvf "build/bin/Nexterm-${VER}-linux-amd64.tar.gz" -C build/bin nexterm
+          cp "build/bin/Nexterm-linux-x64.tar.gz" "build/bin/Nexterm-${VER}-linux-amd64.tar.gz"
 
       - name: Upload Linux Artifact
         uses: actions/upload-artifact@v4
@@ -269,7 +275,7 @@ jobs:
           if [[ "${{ github.ref }}" == refs/tags/v* ]]; then
             TAG="${{ github.ref_name }}"
           else
-            VER=$(python3 -c "import json; print(json.load(open('wails.json'))['info']['productVersion'])" 2>/dev/null || echo "1.4.3")
+            VER=$(python3 -c "import json; print(json.load(open('wails.json'))['info']['productVersion'])" 2>/dev/null || echo "1.4.4")
             TAG="v${VER}"
           fi
           echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
@@ -340,6 +346,8 @@ jobs:
           ### 📥 Official Downloads for All Operating Systems
 
           Choose the download package for your operating system below. Each package is self-contained and pre-compiled with native Go and embedded UI; no separate runtime installations are required.
+
+          > **macOS first launch**: After extracting `Nexterm.app` and dragging it into `/Applications`, if Gatekeeper blocks an unnotarized build, right-click `Nexterm.app` → **Open** or run `xattr -cr /Applications/Nexterm.app`.
 
           | Operating System | Package Type | Direct 1-Click Download (Latest) | Versioned Archive |
           | :--- | :--- | :--- | :--- |

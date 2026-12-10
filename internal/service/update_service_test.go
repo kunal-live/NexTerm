@@ -278,3 +278,43 @@ func TestExtractTarGz(t *testing.T) {
 		t.Errorf("unexpected content: %s", string(content))
 	}
 }
+
+func TestCheckDirWritable(t *testing.T) {
+	dir := t.TempDir()
+	if err := checkDirWritable(dir); err != nil {
+		t.Fatalf("expected temp dir to be writable, got: %v", err)
+	}
+
+	missing := filepath.Join(dir, "does-not-exist")
+	if err := checkDirWritable(missing); err == nil {
+		t.Fatal("expected checkDirWritable on nonexistent directory to fail")
+	}
+}
+
+func TestValidateMacAppBundle(t *testing.T) {
+	dir := t.TempDir()
+	appDir := filepath.Join(dir, "Nexterm.app")
+	if err := validateMacAppBundle(appDir); err == nil {
+		t.Fatal("expected missing Contents/MacOS to fail validation")
+	}
+
+	macosDir := filepath.Join(appDir, "Contents", "MacOS")
+	if err := os.MkdirAll(macosDir, 0755); err != nil {
+		t.Fatal(err)
+	}
+	binPath := filepath.Join(macosDir, "nexterm")
+	if err := os.WriteFile(binPath, []byte("too-small"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := validateMacAppBundle(appDir); err == nil {
+		t.Fatal("expected undersized macOS binary to fail validation")
+	}
+
+	validPayload := bytes.Repeat([]byte("A"), 128*1024)
+	if err := os.WriteFile(binPath, validPayload, 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := validateMacAppBundle(appDir); err != nil {
+		t.Fatalf("expected valid macOS bundle to pass, got: %v", err)
+	}
+}

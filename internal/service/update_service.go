@@ -27,7 +27,7 @@ import (
 )
 
 // CurrentAppVersion defines the running application version.
-const CurrentAppVersion = "1.4.3"
+const CurrentAppVersion = "1.4.4"
 
 // DefaultUpdateRepo is the GitHub repository queried for updates.
 const DefaultUpdateRepo = "kunal-live/NexTerm"
@@ -626,13 +626,44 @@ func copyFile(src, dst string) error {
 	return nil
 }
 
+func checkDirWritable(dir string) error {
+	probe, err := os.CreateTemp(dir, ".nexterm-update-probe-*")
+	if err != nil {
+		return err
+	}
+	name := probe.Name()
+	_ = probe.Close()
+	_ = os.Remove(name)
+	return nil
+}
+
+func validateMacAppBundle(appPath string) error {
+	macosDir := filepath.Join(appPath, "Contents", "MacOS")
+	entries, err := os.ReadDir(macosDir)
+	if err != nil {
+		return fmt.Errorf("invalid macOS update bundle (missing Contents/MacOS): %w", err)
+	}
+	for _, e := range entries {
+		if e.IsDir() {
+			continue
+		}
+		if fi, err := os.Stat(filepath.Join(macosDir, e.Name())); err == nil && fi.Size() >= 1024*100 {
+			return nil
+		}
+	}
+	return errors.New("invalid macOS update bundle: no executable found inside Contents/MacOS")
+}
+
 func applyWindowsHotRestart(currentExe, newExe, tempDir string) error {
 	// The paths are written into a batch file, where % and ! are expanded and a
 	// quote ends the string; refuse to build a script from such a path.
-	for _, p := range []string{currentExe, newExe} {
+	for _, p := range []string{currentExe, newExe, tempDir} {
 		if strings.ContainsAny(p, "%!\"\r\n") {
 			return fmt.Errorf("automatic update is not possible from %q (unsupported characters in the path); install the new release manually", p)
 		}
+	}
+	if err := checkDirWritable(filepath.Dir(currentExe)); err != nil {
+		return fmt.Errorf("cannot auto-update inside %q (%v) — run NexTerm as Administrator or download the latest installer manually", filepath.Dir(currentExe), err)
 	}
 	batScriptPath := filepath.Join(tempDir, "apply_update.bat")
 
@@ -647,6 +678,7 @@ timeout /t 1 /nobreak >nul
 
 set TARGET="%s"
 set NEW="%s"
+set TEMP_DIR="%s"
 set RETRIES=0
 
 :retry
@@ -661,8 +693,9 @@ if errorlevel 1 (
 
 del %%NEW%% >nul 2>&1
 start "" %%TARGET%%
+start /b "" cmd /c "timeout /t 3 /nobreak >nul & rmdir /s /q %%TEMP_DIR%% >nul 2>&1"
 exit
-`, currentExe, newExe)
+`, currentExe, newExe, tempDir)
 
 	if err := os.WriteFile(batScriptPath, []byte(scriptContent), 0700); err != nil {
 		return fmt.Errorf("write restart script failed: %w", err)
@@ -844,12 +877,23 @@ func applyMacOSHotRestart(currentExe, downloadZip, tempDir string) error {
 		return fmt.Errorf("no .app bundle found inside macOS update package")
 	}
 
+	if err := validateMacAppBundle(appPath); err != nil {
+		return err
+	}
+
 	// Remove any Gatekeeper quarantine flag from downloaded files
 	_ = exec.Command("/usr/bin/xattr", "-cr", appPath).Run()
 
 	targetApp := findMacAppBundle(currentExe)
 	if targetApp == "" {
 		targetApp = currentExe
+	}
+
+	if strings.Contains(currentExe, "/AppTranslocation/") || strings.Contains(targetApp, "/AppTranslocation/") {
+		return errors.New("cannot auto-update while macOS App Translocation is active; drag Nexterm.app into Applications and relaunch, or download the update manually from GitHub")
+	}
+	if err := checkDirWritable(filepath.Dir(targetApp)); err != nil {
+		return fmt.Errorf("cannot auto-update %q (write permission denied: %v); move Nexterm.app to a writable folder or download the release manually", targetApp, err)
 	}
 
 	// Paths reach the script as positional arguments, never spliced into its
@@ -875,17 +919,17 @@ if [ -d "$TARGET" ]; then
     BACKUP="$TARGET.nexterm-old"
     rm -rf "$BACKUP"
     if mv "$TARGET" "$BACKUP" 2>/dev/null; then
-        if cp -R "$SOURCE" "$TARGET"; then
+        if /usr/bin/ditto "$SOURCE" "$TARGET" 2>/dev/null || cp -RP "$SOURCE" "$TARGET"; then
             rm -rf "$BACKUP"
         else
             rm -rf "$TARGET"
             mv "$BACKUP" "$TARGET"
         fi
     fi
-    xattr -cr "$TARGET" 2>/dev/null || true
+    /usr/bin/xattr -cr "$TARGET" 2>/dev/null || true
     open -n "$TARGET"
 elif [ -f "$TARGET" ]; then
-    SOURCE_BIN=$(find "$SOURCE" -type f -perm +111 2>/dev/null | head -n 1)
+    SOURCE_BIN=$(find "$SOURCE/Contents/MacOS" -maxdepth 1 -type f 2>/dev/null | head -n 1)
     if [ -n "$SOURCE_BIN" ]; then
         cp -f "$SOURCE_BIN" "$TARGET.new" && chmod 0755 "$TARGET.new" && mv -f "$TARGET.new" "$TARGET"
     fi
@@ -964,6 +1008,9 @@ func applyLinuxHotRestart(currentExe, downloadTarGz, assetName, tempDir string) 
 		if fi, err := os.Stat(appImage); err == nil && !fi.IsDir() {
 			target = appImage
 		}
+	}
+	if err := checkDirWritable(filepath.Dir(target)); err != nil {
+		return fmt.Errorf("cannot auto-update %q (write permission denied: %v); download the new release manually", target, err)
 	}
 
 	// Paths reach the script as positional arguments, never spliced into its
